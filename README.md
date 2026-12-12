@@ -10,13 +10,17 @@
 
 ## 빠른 시작
 
-요구 사항: Node.js 22, npm 10
+요구 사항: Node.js 22 이상, npm 10 이상. C++ 빌드 도구는 필요 없습니다.
 
 ```bash
 npm install
-cp .env.example .env      # 선택: 아무 값도 넣지 않아도 실행됩니다
+cp .env.example .env      # 선택: 아무 값도 넣지 않아도 실행됩니다 (Windows cmd: copy .env.example .env)
 npm run dev               # 서버 http://localhost:8787 + 웹 http://localhost:5173
 ```
+
+http://localhost:5173 에 접속해 가입하면 됩니다. API 키가 없어도 Yahoo 시세와 규칙 기반 봇으로 동작합니다. 장이 닫힌 시간(주말·야간)에 바로 매매를 시험하려면 `npm run dev` 대신 `npm run practice`(가상 시세·상시 개장)를 쓰세요.
+
+`npm install`이 `node-gyp` 오류로 실패하면 저장소 루트의 `.npmrc`(`ignore-scripts=true`)가 빠졌는지 확인하세요. SQLite 모듈은 미리 빌드된 바이너리를 쓰므로 컴파일이 필요 없습니다.
 
 | 명령 | 설명 |
 |---|---|
@@ -119,6 +123,8 @@ KIS 연동 코드는 키가 제공되기 전까지 실제 계정으로 검증되
 1. [Ollama](https://ollama.com)를 설치하고 모델을 받습니다: `ollama pull qwen3:8b`
 2. `.env`에 `OLLAMA_BASE_URL=http://localhost:11434` (필요하면 `OLLAMA_MODEL`)을 설정합니다.
 3. 서버 부팅 시 Ollama에 접속되면 `로컬 LLM 트레이더`가 활성화됩니다.
+
+판단 프롬프트는 약 8,000토큰이라 Ollama 기본 컨텍스트(약 2,000토큰)에는 들어가지 않습니다. 서버가 `OLLAMA_NUM_CTX`(기본 16384) 크기로 요청하며, 그래도 프롬프트가 잘리면 주문하지 않고 `context_overflow` 오류(HOLD)로 기록합니다. 컨텍스트가 이보다 작은 모델은 쓸 수 없습니다.
 
 ## 시세 제공자 (`PRICE_PROVIDER`)
 
