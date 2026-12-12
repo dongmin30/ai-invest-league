@@ -75,6 +75,7 @@ const EnvSchema = z.object({
   CLAUDE_EFFORT: z.preprocess(emptyToUndefined, z.enum(['low', 'medium', 'high', 'xhigh', 'max']).default('low')),
   OLLAMA_BASE_URL: z.preprocess(emptyToUndefined, z.string().url().optional()),
   OLLAMA_MODEL: z.preprocess(emptyToUndefined, z.string().default('qwen3:8b')),
+  OLLAMA_NUM_CTX: int(16384, 2048),
   AGENT_TIMEOUT_SEC: int(60, 1),
   COOKIE_SECURE: bool(process.env.NODE_ENV === 'production'),
   TRUST_PROXY: trustProxy,
@@ -122,6 +123,8 @@ export interface Config {
   claudeEffort: ClaudeEffort;
   ollamaBaseUrl: string | undefined;
   ollamaModel: string;
+  /** Context window (tokens) requested from Ollama; the decision prompt must fit in it. */
+  ollamaNumCtx: number;
   agentTimeoutSec: number;
   /** Marks the session cookie Secure; set when the app is served over HTTPS. */
   cookieSecure: boolean;
@@ -154,6 +157,7 @@ export const config: Config = {
   claudeEffort: env.CLAUDE_EFFORT,
   ollamaBaseUrl: env.OLLAMA_BASE_URL?.replace(/\/+$/, ''),
   ollamaModel: env.OLLAMA_MODEL,
+  ollamaNumCtx: env.OLLAMA_NUM_CTX,
   agentTimeoutSec: env.AGENT_TIMEOUT_SEC,
   cookieSecure: env.COOKIE_SECURE,
   trustProxy: env.TRUST_PROXY,

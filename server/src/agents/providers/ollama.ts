@@ -9,15 +9,22 @@ export interface OllamaOptions {
   baseUrl?: string;
   /** Defaults to config.ollamaModel at call time. */
   model?: string;
+  /** Context window in tokens. Defaults to config.ollamaNumCtx at call time. */
+  numCtx?: number;
   fetch?: typeof fetch;
 }
 
-interface ChatCompletion {
-  choices?: { message?: { content?: string | null } }[];
-  usage?: { prompt_tokens?: number; completion_tokens?: number };
+interface ChatResponse {
+  message?: { content?: string | null };
+  prompt_eval_count?: number;
+  eval_count?: number;
 }
 
-/** Ollama's OpenAI-compatible chat endpoint with a strict JSON-schema response format. */
+/**
+ * Ollama's native chat endpoint with a JSON-schema `format`. The OpenAI-compatible endpoint is
+ * not used because it cannot set `num_ctx`: Ollama then silently cuts the prompt to its default
+ * window (about 2k tokens), dropping the rules and the portfolio from the front.
+ */
 export function createOllamaProvider(opts: OllamaOptions = {}): LLMProvider {
   return {
     async decide(input, signal) {
@@ -25,8 +32,9 @@ export function createOllamaProvider(opts: OllamaOptions = {}): LLMProvider {
       if (!baseUrl) throw new AgentError('error', 'OLLAMA_BASE_URL 미설정');
       const { system, user } = buildPrompt(input);
       const doFetch = opts.fetch ?? fetch;
+      const numCtx = opts.numCtx ?? config.ollamaNumCtx;
 
-      const res = await doFetch(`${baseUrl}/v1/chat/completions`, {
+      const res = await doFetch(`${baseUrl}/api/chat`, {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({
@@ -35,11 +43,8 @@ export function createOllamaProvider(opts: OllamaOptions = {}): LLMProvider {
             { role: 'system', content: system },
             { role: 'user', content: user },
           ],
-          response_format: {
-            type: 'json_schema',
-            json_schema: { name: 'decision', schema: decisionJsonSchema, strict: true },
-          },
-          temperature: 0,
+          format: decisionJsonSchema,
+          options: { temperature: 0, num_ctx: numCtx },
           stream: false,
         }),
         signal,
@@ -52,21 +57,30 @@ export function createOllamaProvider(opts: OllamaOptions = {}): LLMProvider {
       if (!res.ok) {
         throw new AgentError('error', `ollama_http_${res.status}: ${body.slice(0, 300)}`);
       }
-      let completion: ChatCompletion;
+      let completion: ChatResponse;
       try {
-        completion = JSON.parse(body) as ChatCompletion;
+        completion = JSON.parse(body) as ChatResponse;
       } catch {
         throw new AgentError('error', 'Ollama 응답을 해석할 수 없습니다.', body);
       }
-      const content = completion.choices?.[0]?.message?.content;
+      // A prompt that fills the window was cut: the model did not see the rules or the portfolio.
+      const promptTokens = completion.prompt_eval_count;
+      if (promptTokens !== undefined && promptTokens >= numCtx) {
+        throw new AgentError(
+          'error',
+          `context_overflow: 프롬프트가 컨텍스트(${numCtx} 토큰)를 넘어 잘렸습니다. OLLAMA_NUM_CTX 를 늘리세요.`,
+          body,
+        );
+      }
+      const content = completion.message?.content;
       if (typeof content !== 'string' || content.trim() === '') {
         throw new AgentError('invalid', '응답에 내용이 없습니다.', body);
       }
       return {
         decision: parseDecision(content),
         raw: content,
-        input_tokens: completion.usage?.prompt_tokens,
-        output_tokens: completion.usage?.completion_tokens,
+        input_tokens: promptTokens,
+        output_tokens: completion.eval_count,
       };
     },
   };

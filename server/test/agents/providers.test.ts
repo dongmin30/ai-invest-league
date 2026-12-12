@@ -149,29 +149,39 @@ describe('ollama provider', () => {
     );
   }
 
-  it('posts an OpenAI-compatible json_schema request and strips <think> blocks', async () => {
+  it('posts a native chat request with the schema and context size, and strips <think> blocks', async () => {
     const content = `<think>잠깐 생각</think>\n${JSON.stringify(decision)}`;
-    const doFetch = fakeFetch(200, {
-      choices: [{ message: { content } }],
-      usage: { prompt_tokens: 700, completion_tokens: 50 },
-    });
-    const provider = createOllamaProvider({ baseUrl: 'http://ollama:11434/', model: 'qwen3:8b', fetch: doFetch });
+    const doFetch = fakeFetch(200, { message: { content }, prompt_eval_count: 700, eval_count: 50 });
+    const provider = createOllamaProvider({ baseUrl: 'http://ollama:11434/', model: 'qwen3:8b', numCtx: 8192, fetch: doFetch });
     const signal = new AbortController().signal;
     const result = await provider.decide(input, signal);
 
     expect(result.decision).toEqual(decision);
     expect(result).toMatchObject({ raw: content, input_tokens: 700, output_tokens: 50 });
     const [url, init] = doFetch.mock.calls[0]!;
-    expect(url).toBe('http://ollama:11434/v1/chat/completions');
+    expect(url).toBe('http://ollama:11434/api/chat');
     expect(init!.signal).toBe(signal);
     const body = JSON.parse(String(init!.body));
     expect(body).toMatchObject({
       model: 'qwen3:8b',
-      temperature: 0,
       stream: false,
-      response_format: { type: 'json_schema', json_schema: { name: 'decision', strict: true, schema: decisionJsonSchema } },
+      format: decisionJsonSchema,
+      options: { temperature: 0, num_ctx: 8192 },
     });
     expect(body.messages.map((m: { role: string }) => m.role)).toEqual(['system', 'user']);
+  });
+
+  it('uses OLLAMA_NUM_CTX by default and refuses a decision made from a cut prompt', async () => {
+    const signal = new AbortController().signal;
+    const ok = fakeFetch(200, { message: { content: JSON.stringify(decision) }, prompt_eval_count: 700, eval_count: 50 });
+    await createOllamaProvider({ baseUrl: 'http://o', fetch: ok }).decide(input, signal);
+    expect(JSON.parse(String(ok.mock.calls[0]![1]!.body)).options.num_ctx).toBe(config.ollamaNumCtx);
+
+    // Ollama reports a cut prompt as a prompt that fills the window (2050 tokens for num_ctx 2048).
+    const cut = fakeFetch(200, { message: { content: JSON.stringify(decision) }, prompt_eval_count: 2050, eval_count: 50 });
+    const err = await failure(createOllamaProvider({ baseUrl: 'http://o', numCtx: 2048, fetch: cut }).decide(input, signal));
+    expect(err.kind).toBe('error');
+    expect(err.message).toContain('context_overflow');
   });
 
   it('maps HTTP failures to errors and bad content to invalid', async () => {
@@ -183,7 +193,7 @@ describe('ollama provider', () => {
 
     const garbage = createOllamaProvider({
       baseUrl: 'http://o',
-      fetch: fakeFetch(200, { choices: [{ message: { content: '매수하세요!' } }] }),
+      fetch: fakeFetch(200, { message: { content: '매수하세요!' } }),
     });
     expect((await failure(garbage.decide(input, signal))).kind).toBe('invalid');
 
